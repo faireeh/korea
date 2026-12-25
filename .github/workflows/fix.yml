@@ -11,10 +11,12 @@ jobs:
       - run: |
           python3 - <<'PY'
           p='index.html'; s=open(p,encoding='utf-8').read()
-          css='<style>[jsname="LQX2Vd"]{opacity:1 !important}</style>'
+          old='<style>[jsname="LQX2Vd"]{opacity:1 !important}</style>'
+          css='<style>[jsname="LQX2Vd"]{opacity:1 !important;height:min(52vh,520px) !important;bottom:auto !important}</style>'
+          s=s.replace(old,css)
           if css not in s: s=s.replace('</head>',css+'</head>',1)
           open(p,'w',encoding='utf-8').write(s)
           PY
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add index.html; git commit -m 'Show hero image without Google Sites JS' || echo 'No changes'; git push
+          git add index.html; git commit -m 'Constrain hero image height' || echo 'No changes'; git push
