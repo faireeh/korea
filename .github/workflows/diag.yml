@@ -1,0 +1,27 @@
+name: Diag
+on:
+  workflow_dispatch:
+jobs:
+  d:
+    runs-on: ubuntu-latest
+    steps:
+      - run: pip install -q beautifulsoup4 lxml
+      - run: |
+          cat > /tmp/d.py <<'PY'
+          from urllib.request import Request,urlopen
+          from bs4 import BeautifulSoup
+          h=urlopen(Request('https://korea.faireeh.org/',headers={'User-Agent':'Mozilla/5.0'})).read()
+          s=BeautifulSoup(h,'lxml')
+          for t in s.find_all(string=lambda x:x and x.strip()=='FAIREEH KOREA'):
+           print('FOUND',t.parent.name,t.parent.attrs)
+           n=t.parent
+           for i in range(14):
+            n=n.parent
+            if not n: break
+            print(i,n.name,n.attrs)
+          print('--- w16383 contexts')
+          import re
+          for m in re.finditer('w16383',h.decode('utf-8','ignore')):
+           print(h.decode('utf-8','ignore')[max(0,m.start()-300):m.start()+100])
+          PY
+          python3 /tmp/d.py
