@@ -1,0 +1,86 @@
+name: Mirror original site
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -q beautifulsoup4 lxml
+      - name: Mirror pages and images
+        run: |
+          cat > /tmp/m.py <<'PY'
+          import os,re,hashlib,mimetypes
+          from urllib.parse import urljoin,urlparse,unquote
+          from urllib.request import Request,urlopen
+          from bs4 import BeautifulSoup
+          BASE='https://korea.faireeh.org/'
+          UA={'User-Agent':'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36'}
+          def fetch(u):
+           with urlopen(Request(u,headers=UA),timeout=60) as r: return r.read(),r.headers.get_content_type(),r.geturl()
+          os.makedirs('images',exist_ok=True); img={}
+          def limg(u):
+           u=urljoin(BASE,u)
+           if u.startswith('data:'): return u
+           if u in img: return img[u]
+           try: data,ct,final=fetch(u)
+           except Exception as e: print('IMAGE FAILED',u,e); return u
+           ext=mimetypes.guess_extension(ct) or '.jpg'
+           if ext=='.jpe': ext='.jpg'
+           name='images/'+hashlib.sha1(u.encode()).hexdigest()[:16]+ext
+           open(name,'wb').write(data); img[u]=name; print('IMAGE',u,'->',name,len(data)); return name
+          def pfile(p):
+           p=unquote(urlparse(p).path).strip('/')
+           return 'index.html' if not p else (p if p.endswith('.html') else p+'/index.html')
+          queue=[BASE]; seen={}; pages=[]
+          while queue and len(pages)<50:
+           u=queue.pop(0).split('#')[0]
+           if u in seen: continue
+           try: data,ct,final=fetch(u)
+           except Exception as e: print('PAGE FAILED',u,e); continue
+           if 'html' not in ct: continue
+           seen[u]=pfile(final); pages.append((u,final,data))
+           for a in BeautifulSoup(data,'lxml').find_all('a',href=True):
+            h=urljoin(final,a['href']).split('#')[0]
+            if urlparse(h).netloc=='korea.faireeh.org' and h not in seen and h not in queue and not re.search(r'\.(jpg|jpeg|png|gif|webp|svg|pdf|zip)$',urlparse(h).path,re.I): queue.append(h)
+          print('PAGES',pages and [(u,seen[u]) for u,_,_ in pages])
+          for u,final,data in pages:
+           soup=BeautifulSoup(data,'lxml'); depth=seen[u].count('/'); pre='../'*depth
+           for t in soup.find_all(['script','noscript','base']): t.decompose()
+           def rel(p): return p if p.startswith(('http','data:')) else pre+p
+           for t in soup.find_all(['img','source']):
+            for at in ('src','data-src'):
+             if t.get(at): t[at]=rel(limg(urljoin(final,t[at])))
+            if t.get('srcset'):
+             out=[]
+             for part in t['srcset'].split(','):
+              b=part.strip().split()
+              if b: b[0]=rel(limg(urljoin(final,b[0]))); out.append(' '.join(b))
+             t['srcset']=', '.join(out)
+           def cssrepl(m):
+            x=m.group(1).strip('\"\'')
+            return m.group(0) if x.startswith('data:') else 'url('+rel(limg(urljoin(final,x)))+')'
+           for t in soup.find_all(style=True): t['style']=re.sub(r'url\(([^)]+)\)',cssrepl,t['style'])
+           for st in soup.find_all('style'):
+            if st.string: st.string=re.sub(r'url\(([^)]+)\)',cssrepl,st.string)
+           for link in soup.find_all('link',href=True):
+            if 'icon' in ' '.join(link.get('rel') or []): link['href']=rel(limg(urljoin(final,link['href'])))
+           for a in soup.find_all('a',href=True):
+            h=urljoin(final,a['href'])
+            if urlparse(h).netloc=='korea.faireeh.org':
+             frag=('#'+urlparse(h).fragment) if urlparse(h).fragment else ''
+             a['href']=pre+pfile(h)+frag
+           out=seen[u]
+           if os.path.dirname(out): os.makedirs(os.path.dirname(out),exist_ok=True)
+           open(out,'w',encoding='utf-8').write(str(soup)); print('WROTE',out,len(soup.get_text()))
+          open('mirror-report.txt','w').write('Pages:\n'+'\n'.join(u+' -> '+seen[u] for u,_,_ in pages)+'\nImages:\n'+'\n'.join(k+' -> '+v for k,v in img.items())+'\n')
+          PY
+          python3 /tmp/m.py
+          ls -R | head -n 200; cat mirror-report.txt
+      - name: Commit
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A; git commit -m 'Mirror https://korea.faireeh.org' || echo 'No changes'; git push
